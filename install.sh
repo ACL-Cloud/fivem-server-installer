@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# install.sh - install a FiveM server (FXServer + txAdmin) on a Linux server in one command.
+# install.sh - install a FiveM or RedM server (FXServer + txAdmin) on a Linux server in one command.
 #
 # Downloads the recommended FXServer build from Cfx.re, runs it with txAdmin as a
 # systemd service under its own user, installs MariaDB with a database ready for
-# the ESX and QBCore recipes, opens the firewall and sets up nightly backups.
+# the txAdmin recipes, opens the firewall and sets up nightly backups.
 # The same script, installed as fx-ctl, does status, PIN, logs, backup, update
 # and uninstall.
 #
@@ -38,6 +38,7 @@ FX_USER=fivem
 
 # -------------------------------------------------------------- options
 ACTION=install
+OPT_GAME=""
 OPT_CHANNEL=""
 OPT_PORT=""
 OPT_TXA_PORT=""
@@ -49,6 +50,7 @@ ASSUME_YES=0
 PURGE=0
 
 # ------------------------------------------- settings kept in $CONF
+GAME=fivem            # fivem | redm
 CHANNEL=recommended   # recommended | latest
 BUILD=""
 GAME_PORT=30120
@@ -69,12 +71,13 @@ die()  { printf '%sError:%s %s\n' "$R" "$N" "$*" >&2; log "error: $*"; exit 1; }
 
 usage() {
   cat <<EOF
-${B}fivem-server-installer${N} $SCRIPT_VERSION - a FiveM server (FXServer + txAdmin) as a systemd service, in one command
+${B}fivem-server-installer${N} $SCRIPT_VERSION - a FiveM or RedM server (FXServer + txAdmin) as a systemd service, in one command
 
 Usage: sudo bash install.sh [options]
        sudo fx-ctl <status|pin|start|stop|restart|logs|backup|update|uninstall>
 
 Install options (run again with other options to change an existing server):
+  --game NAME          fivem (default) or redm: only that game's recipes in the txAdmin setup
   --channel NAME       recommended (default) or latest FXServer build
   --port N             game port, TCP and UDP (default 30120)
   --txadmin-port N     txAdmin web panel port (default 40120)
@@ -86,12 +89,13 @@ Install options (run again with other options to change an existing server):
 
 Other actions:
   --status | --pin | --start | --stop | --restart | --logs
-  --backup | --update [--channel latest] | --uninstall [--purge]
+  --backup | --update [--channel latest] [--game redm] | --uninstall [--purge]
   -h, --help | --about
 
 Examples:
   curl -fsSL $RAW_URL | sudo bash
   curl -fsSL $RAW_URL | sudo bash -s -- --license-key cfxk_xxxxxxxx --yes
+  curl -fsSL $RAW_URL | sudo bash -s -- --game redm --yes
   sudo fx-ctl pin
   sudo fx-ctl update
 
@@ -102,6 +106,7 @@ EOF
 parse_args() {
   while (($#)); do
     case $1 in
+      --game) OPT_GAME=${2:?}; shift ;;
       --channel) OPT_CHANNEL=${2:?}; shift ;;
       --port) OPT_PORT=${2:?}; shift ;;
       --txadmin-port) OPT_TXA_PORT=${2:?}; shift ;;
@@ -200,6 +205,7 @@ load_conf() {
 save_conf() {
   cat >"$CONF" <<EOF
 # written by fivem-server-installer, read by fx-ctl
+GAME=$GAME
 CHANNEL=$CHANNEL
 BUILD=$BUILD
 GAME_PORT=$GAME_PORT
@@ -220,6 +226,8 @@ env_get() { [[ -f $ENV_FILE ]] || return 0; sed -n "s/^$1=//p" "$ENV_FILE" | tai
 # ------------------------------------------------------------ install
 apply_options() {
   load_conf || true
+  [[ -n $OPT_GAME ]] && GAME=$OPT_GAME
+  [[ $GAME == fivem || $GAME == redm ]] || die "--game must be fivem or redm"
   [[ -n $OPT_CHANNEL ]] && CHANNEL=$OPT_CHANNEL
   [[ $CHANNEL == recommended || $CHANNEL == latest ]] || die "--channel must be recommended or latest"
   [[ -n $OPT_PORT ]] && GAME_PORT=$OPT_PORT
@@ -323,7 +331,7 @@ write_env() {
   {
     echo "# written by fivem-server-installer"
     echo "TXHOST_DATA_PATH=$TXDATA"
-    echo "TXHOST_GAME_NAME=fivem"
+    echo "TXHOST_GAME_NAME=$GAME"
     echo "TXHOST_TXA_PORT=$TXA_PORT"
     echo "TXHOST_FXS_PORT=$GAME_PORT"
     echo "TXHOST_IGNORE_DEPRECATED_CONFIGS=true"
@@ -433,10 +441,12 @@ EOF
   ok "backup every night at about 04:45, $KEEP kept, in $BACKUP_DIR"
 }
 
+game_label() { case ${GAME:-fivem} in redm) printf 'RedM' ;; *) printf 'FiveM' ;; esac; }
+
 summary() {
   local ip pin
   ip=$(public_ip)
-  printf '\n%sYour FiveM server is running.%s\n\n' "$B" "$N"
+  printf '\n%sYour %s server is running.%s\n\n' "$B" "$(game_label)" "$N"
   printf '  %-14s %s\n' "txAdmin" "http://${ip:-YOUR-IP}:$TXA_PORT"
   printf '  %-14s %s\n' "Game" "${ip:-YOUR-IP}:$GAME_PORT (after the txAdmin setup)"
   printf '  %-14s %s\n' "FXServer" "build $BUILD ($CHANNEL)"
@@ -445,7 +455,11 @@ summary() {
   if ! has_admin; then
     pin=$(current_pin)
     printf '\n  Next: open txAdmin, enter the PIN %s%s%s, link your Cfx.re account,\n' "$B" "${pin:-(sudo fx-ctl pin)}" "$N"
-    printf '  then pick a recipe (ESX Legacy, QBCore or a blank server). The database is already filled in.\n'
+    if [[ $GAME == redm ]]; then
+      printf '  then pick a RedM recipe. The database is already filled in.\n'
+    else
+      printf '  then pick a recipe (ESX Legacy, QBCore or a blank server). The database is already filled in.\n'
+    fi
     printf '  You need a server key from https://portal.cfx.re (free).\n'
   fi
   cat <<EOF
@@ -472,7 +486,13 @@ do_install() {
   resolve_build
   ok "build $NEW_BUILD, txAdmin ${NEW_TXA:-?}"
   if [[ -n $BUILD && $BUILD == "$NEW_BUILD" && -x $CURRENT/run.sh && $ACTION == update ]]; then
-    ok "already on build $BUILD, nothing to update"; return 0
+    # a game change still has to rewrite txhost.env and the saved settings
+    local current_game; current_game=$(env_get TXHOST_GAME_NAME)
+    [[ -n $current_game ]] || current_game=fivem
+    if [[ $current_game == "$GAME" ]]; then
+      ok "already on build $BUILD, nothing to update"; return 0
+    fi
+    say "  game changes from $current_game to $GAME"
   fi
   if [[ $ACTION == update ]] && is_running; then do_backup; fi
   step "Installing"
@@ -503,6 +523,7 @@ do_status() {
   last=$(find "$BACKUP_DIR" -maxdepth 1 -name 'fivem-*.tar.gz' -printf '%TY-%Tm-%Td %TH:%TM  %f\n' 2>/dev/null | sort | tail -1 || true)
   size=$(du -sh "$TXDATA" 2>/dev/null | cut -f1 || true)
   printf '%-14s %s\n' "Service" "$state"
+  printf '%-14s %s\n' "Game" "$GAME"
   printf '%-14s %s\n' "FXServer" "build $BUILD ($CHANNEL)"
   printf '%-14s %s\n' "txAdmin" "port $TXA_PORT$(curl -fs -o /dev/null --max-time 3 "http://127.0.0.1:$TXA_PORT/" && echo ", answering" || echo ", not answering")"
   printf '%-14s %s\n' "Game port" "$GAME_PORT"

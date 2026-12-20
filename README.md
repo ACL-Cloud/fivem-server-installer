@@ -1,6 +1,6 @@
 # fivem-server-installer
 
-Install a FiveM server on a Linux server in one command: the recommended FXServer build with txAdmin, run as a systemd service, MariaDB ready for ESX and QBCore, and nightly backups.
+Install a FiveM or RedM server on a Linux server in one command: the recommended FXServer build with txAdmin, run as a systemd service, MariaDB ready for ESX and QBCore (or a RedM recipe), and nightly backups.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ACL-Cloud/fivem-server-installer/main/install.sh | sudo bash
@@ -19,12 +19,12 @@ curl -fsSL https://raw.githubusercontent.com/ACL-Cloud/fivem-server-installer/ma
 1. Checks the server: Debian or Ubuntu on x86_64 (FXServer has no arm64 build for Linux), RAM, free disk, ports.
 2. Reads the Cfx.re build list and downloads the **recommended** FXServer build (or `--channel latest`) into `/opt/fivem/artifacts/<build>`. txAdmin comes inside the build.
 3. Installs MariaDB and creates a `fivem` database and a local `fivem` user with a random password. The user may also create databases named `fivem_*`, which is what the txAdmin recipes do.
-4. Writes the txAdmin settings to `/etc/fivem/txhost.env` (readable by root only): data folder, ports, and the database and server key that the setup wizard fills in for you.
+4. Writes the txAdmin settings to `/etc/fivem/txhost.env` (readable by root only): data folder, ports, the game (`fivem` by default, `redm` with `--game redm`), and the database and server key that the setup wizard fills in for you.
 5. Creates a `fivem` system user and a hardened `fivem.service`: starts at boot, restarts after a crash.
 6. Opens the game port (TCP and UDP) and the txAdmin port in UFW when it is active.
 7. Waits until txAdmin answers, then prints its address and the 4-digit PIN for the first login.
 
-Then open txAdmin in a browser, enter the PIN, link your Cfx.re account and pick a recipe: **ESX Legacy**, **QBCore** or a blank server. The database fields are already filled in.
+Then open txAdmin in a browser, enter the PIN, link your Cfx.re account and pick a recipe: **ESX Legacy**, **QBCore** or a blank server. The database fields are already filled in. With `--game redm`, the wizard only offers RedM recipes instead.
 
 ## Daily use
 
@@ -60,6 +60,7 @@ Copy the backups off the server: a backup on the same disk does not survive the 
 
 | Option | Default | |
 |---|---|---|
+| `--game NAME` | `fivem` | `fivem` or `redm`: the txAdmin setup only offers recipes for that game |
 | `--channel NAME` | `recommended` | `recommended` or `latest` FXServer build |
 | `--port N` | `30120` | Game port, TCP and UDP |
 | `--txadmin-port N` | `40120` | txAdmin web panel |
@@ -96,7 +97,7 @@ Run the installer again with other options to change an existing server; files a
 
 **Where is the database password?** In `/etc/fivem/txhost.env` (`TXHOST_DEFAULT_DBPASS`), readable by root. The database only listens on the machine itself.
 
-**RedM?** Not yet. txAdmin supports it (`TXHOST_GAME_NAME=redm`); a `--game redm` option is welcome as a pull request.
+**RedM?** Yes: pass `--game redm` when you install. It writes `TXHOST_GAME_NAME=redm` in `/etc/fivem/txhost.env`, so the txAdmin setup only offers RedM recipes (the basic RedM server, or a framework recipe such as VORP), and those recipes write `set gamename rdr3` in `server.cfg`. Everything else is the same: same artifacts, systemd service, MariaDB, backups and `fx-ctl`. Pick the game before you deploy a recipe in txAdmin: changing `--game` afterwards does not convert a server that is already deployed.
 
 **Several servers on one machine?** Not with this script: it manages one server in `/opt/fivem`. txAdmin can run more than one profile, but each needs its own ports and resources.
 
